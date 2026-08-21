@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>自動内カメ自撮り</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    #start-screen {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      width: 100%;
+      gap: 24px;
+      padding: 20px;
+      text-align: center;
+    }
+    #start-screen h1 {
+      font-size: 1.6rem;
+      font-weight: 600;
+    }
+    #start-screen p {
+      opacity: 0.7;
+      font-size: 0.95rem;
+      line-height: 1.5;
+    }
+    #start-btn {
+      background: #fff;
+      color: #000;
+      border: none;
+      padding: 18px 48px;
+      font-size: 1.2rem;
+      font-weight: 700;
+      border-radius: 50px;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    #start-btn:active { transform: scale(0.96); }
+
+    #video-container {
+      display: none;
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      overflow: hidden;
+      background: #111;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      background: rgba(0,0,0,0.25);
+    }
+    #countdown {
+      font-size: 8rem;
+      font-weight: bold;
+      text-shadow: 0 0 30px rgba(0,0,0,0.9);
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    #countdown.show { opacity: 1; }
+    #status {
+      position: absolute;
+      bottom: 48px;
+      left: 0; right: 0;
+      text-align: center;
+      font-size: 1.15rem;
+      padding: 0 20px;
+      text-shadow: 0 1px 4px #000;
+    }
+    .flash {
+      position: absolute;
+      inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.08s;
+    }
+    .flash.on { opacity: 0.85; }
+
+    #result {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      width: 100%;
+      background: #000;
+      padding: 20px;
+    }
+    #result img {
+      max-width: 100%;
+      max-height: 68vh;
+      border-radius: 12px;
+      box-shadow: 0 0 40px rgba(255,255,255,0.15);
+    }
+    #result-buttons {
+      margin-top: 28px;
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    button {
+      background: #fff;
+      color: #000;
+      border: none;
+      padding: 14px 28px;
+      font-size: 1rem;
+      font-weight: 600;
+      border-radius: 50px;
+      cursor: pointer;
+    }
+    button:active { transform: scale(0.96); }
+    button.secondary {
+      background: transparent;
+      color: #fff;
+      border: 2px solid #fff;
+    }
+
+    #error {
+      display: none;
+      text-align: center;
+      padding: 40px 24px;
+      max-width: 420px;
+    }
+    #error h2 { margin-bottom: 16px; color: #ff6b6b; }
+    #error p { line-height: 1.6; opacity: 0.9; }
+  </style>
+</head>
+<body>
+
+  <div id="start-screen">
+    <h1>内カメ自撮り</h1>
+    <p>下のボタンを押すと<br>フロントカメラが起動して<br>3秒後に自動で撮影します</p>
+    <button id="start-btn">カメラを起動して撮影</button>
+  </div>
+
+  <div id="video-container">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="flash" id="flash"></div>
+    <div id="overlay">
+      <div id="countdown"></div>
+      <div id="status">カメラを起動中...</div>
+    </div>
+  </div>
+
+  <div id="result">
+    <img id="captured" alt="撮影した写真">
+    <div id="result-buttons">
+      <button id="download-btn">写真を保存</button>
+      <button id="retake-btn" class="secondary">もう一度撮る</button>
+    </div>
+  </div>
+
+  <div id="error">
+    <h2>カメラにアクセスできません</h2>
+    <p id="error-msg"></p>
+  </div>
+
+  <script>
+    const startScreen = document.getElementById('start-screen');
+    const startBtn = document.getElementById('start-btn');
+    const video = document.getElementById('video');
+    const countdownEl = document.getElementById('countdown');
+    const statusEl = document.getElementById('status');
+    const resultDiv = document.getElementById('result');
+    const capturedImg = document.getElementById('captured');
+    const videoContainer = document.getElementById('video-container');
+    const errorDiv = document.getElementById('error');
+    const errorMsg = document.getElementById('error-msg');
+    const flash = document.getElementById('flash');
+    const downloadBtn = document.getElementById('download-btn');
+    const retakeBtn = document.getElementById('retake-btn');
+
+    let stream = null;
+    let photoDataUrl = null;
+    let isCapturing = false;
+
+    startBtn.addEventListener('click', () => {
+      startScreen.style.display = 'none';
+      videoContainer.style.display = 'block';
+      startCamera();
+    });
+
+    async function startCamera() {
+      statusEl.textContent = 'カメラを起動中...';
+      isCapturing = false;
+
+      try {
+        const constraints = {
+          video: {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        };
+
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream;
+
+        // 映像がちゃんと準備できるまで待つ
+        await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error('動画の読み込みがタイムアウトしました')), 8000);
+
+          if (video.readyState >= 1 && video.videoWidth > 0) {
+            clearTimeout(timeout);
+            resolve();
+            return;
+          }
+
+          video.onloadedmetadata = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+          video.onerror = () => {
+            clearTimeout(timeout);
+            reject(new Error('動画の再生に失敗しました'));
+          };
+        });
+
+        await video.play();
+
+        if (video.videoWidth === 0 || video.videoHeight === 0) {
+          throw new Error('カメラの映像サイズが取得できませんでした');
+        }
+
+        statusEl.textContent = '3秒後に撮影します...';
+        startCountdown();
+
+      } catch (err) {
+        console.error(err);
+        showError(err);
+      }
+    }
+
+    function showError(err) {
+      videoContainer.style.display = 'none';
+      resultDiv.style.display = 'none';
+      errorDiv.style.display = 'block';
+
+      const name = err.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        errorMsg.innerHTML = 'カメラの使用が許可されていません。<br>ブラウザの設定でカメラを許可してから、ページを再読み込みしてください。';
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        errorMsg.textContent = 'カメラが見つかりませんでした。';
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        errorMsg.textContent = 'カメラが他のアプリで使用中の可能性があります。他のアプリを閉じて再試行してください。';
+      } else {
+        errorMsg.textContent = 'エラー: ' + (err.message || name || '不明なエラー');
+      }
+    }
+
+    function startCountdown() {
+      let count = 3;
+      countdownEl.textContent = count;
+      countdownEl.classList.add('show');
+
+      const timer = setInterval(() => {
+        count--;
+        if (count > 0) {
+          countdownEl.textContent = count;
+        } else {
+          clearInterval(timer);
+          countdownEl.textContent = '';
+          countdownEl.classList.remove('show');
+          takePhoto();
+        }
+      }, 1000);
+    }
+
+    function takePhoto() {
+      if (isCapturing) return;
+      isCapturing = true;
+
+      flash.classList.add('on');
+      setTimeout(() => flash.classList.remove('on'), 100);
+
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+
+      if (!w || !h) {
+        statusEl.textContent = '映像が取得できませんでした。もう一度試してください。';
+        isCapturing = false;
+        return;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      // 鏡像のまま保存
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, w, h);
+
+      photoDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      capturedImg.src = photoDataUrl;
+      capturedImg.style.transform = 'none';
+
+      videoContainer.style.display = 'none';
+      resultDiv.style.display = 'flex';
+
+      stopCamera();
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+    }
+
+    downloadBtn.addEventListener('click', () => {
+      if (!photoDataUrl) return;
+      const a = document.createElement('a');
+      a.href = photoDataUrl;
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      a.download = `selfie_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.jpg`;
+      a.click();
+    });
+
+    retakeBtn.addEventListener('click', () => {
+      resultDiv.style.display = 'none';
+      videoContainer.style.display = 'block';
+      statusEl.textContent = 'カメラを起動中...';
+      startCamera();
+    });
+
+    window.addEventListener('beforeunload', stopCamera);
+    window.addEventListener('pagehide', stopCamera);
+  </script>
+</body>
+</html>
